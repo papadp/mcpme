@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "read-website-fast": {
+      "command": "npx",
+      "args": ["-y", "@just-every/mcp-read-website-fast"]
+    },
+    "fetch": {
+      "command": "uvx",
+      "args": ["mcp-server-fetch"],
+      "description": "HTTP/HTTPS content fetcher"
+    }
+  }
+}

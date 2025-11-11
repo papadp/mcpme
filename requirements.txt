@@ -1,0 +1,7 @@
+tornado
+watchdog[watchmedo]
+uvloop
+ujson
+websockets
+aiohttp
+aiohttp_raw

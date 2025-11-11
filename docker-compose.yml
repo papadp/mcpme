@@ -1,0 +1,105 @@
+version: "3.9"
+services:
+  traefik:
+    image: traefik:v3.0
+    command:
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--providers.docker=true"
+      - "--certificatesresolvers.myresolver.acme.httpchallenge=true"
+      - "--certificatesresolvers.myresolver.acme.httpchallenge.entrypoint=web"
+      - "--certificatesresolvers.myresolver.acme.email=dimapshoul@gmail.com"
+      - "--certificatesresolvers.myresolver.acme.storage=/letsencrypt/acme.json"
+      - "--log.level=INFO"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      - "./letsencrypt:/letsencrypt"
+
+
+  http_server:
+    image: mcpme_server
+    command: ash "/app/run_http_server.sh"
+    working_dir: "/app"
+    volumes:
+      - "./:/app"
+      - mcpme_server_data:/app_data
+    environment:
+      - "PYTHONUNBUFFERED=TRUE"
+      - "PYTHONPATH=/app/src"
+      - "PYTHONASYNCIODEBUG=1"
+      - "ENV=${ENV:-LOCAL}"
+      - "LOGGING_LEVEL=${LOGGING_LEVEL}"
+    ports:
+      - "5000:5000"
+    cap_add:
+      - SYS_PTRACE
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.dnd.rule=Host(`vps-e54496f4.vps.ovh.net`)"
+      - "traefik.http.routers.dnd.entrypoints=websecure"
+      - "traefik.http.routers.dnd.tls.certresolver=myresolver"
+      - "traefik.http.services.dnd.loadbalancer.server.port=8000" # or whatever your app uses
+
+  tunnel_server:
+    image: mcpme_server
+    command: ash "/app/run_tunnel_server.sh"
+    working_dir: "/app"
+    volumes:
+      - "./:/app"
+      - mcpme_server_data:/app_data
+    environment:
+      - "PYTHONUNBUFFERED=TRUE"
+      - "PYTHONPATH=/app/src"
+      - "PYTHONASYNCIODEBUG=1"
+      - "ENV=${ENV:-LOCAL}"
+      - "LOGGING_LEVEL=${LOGGING_LEVEL}"
+    cap_add:
+      - SYS_PTRACE
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.dnd.rule=Host(`vps-e54496f4.vps.ovh.net`)"
+      - "traefik.http.routers.dnd.entrypoints=websecure"
+      - "traefik.http.routers.dnd.tls.certresolver=myresolver"
+      - "traefik.http.services.dnd.loadbalancer.server.port=3000" # or whatever your app uses
+
+  mcpme_client_test:
+    image: mcpme_server
+    command: "python3 /app/src/client/client_main.py"
+    working_dir: "/app"
+    volumes:
+      - "./:/app"
+      - mcpme_test_data:/app_data
+    environment:
+      - "PYTHONUNBUFFERED=TRUE"
+      - "PYTHONPATH=/app/src"
+      - "PYTHONASYNCIODEBUG=1"
+      - "ENV=${ENV:-LOCAL}"
+      - "LOGGING_LEVEL=${LOGGING_LEVEL}"
+    cap_add:
+      - SYS_PTRACE
+
+  mcpme_test:
+    image: mcpme_test
+    command: "npm start"
+    working_dir: "/tmp/MCP-connect"
+    volumes:
+      - "./:/data"
+      - mcpme_test_data:/app_data
+    ports:
+      - "3000:3000"
+    environment:
+      - "PYTHONUNBUFFERED=TRUE"
+      - "PYTHONPATH=/app/src"
+      - "PYTHONASYNCIODEBUG=1"
+      - "ENV=${ENV:-LOCAL}"
+      - "LOGGING_LEVEL=${LOGGING_LEVEL}"
+    cap_add:
+      - SYS_PTRACE
+
+volumes:
+  mcpme_test_data:
+  mcpme_server_data:
+  letsencrypt_data:
