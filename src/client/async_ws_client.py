@@ -95,11 +95,15 @@ class AsyncWebsocketClient(object):
             for cmd_in_list in data_dict["command_list"]:
                 cmd_in_list_command = cmd_in_list["cmd"]
                 self.recv_list.append(cmd_in_list)
-                await self.on_cmd(received_cmd, data_dict)
+                # await self.on_cmd(received_cmd, data_dict)
+
 
         else:
             self.recv_list.append(data_dict)
-            await self.on_cmd(received_cmd, data_dict)
+            try:
+                await self.on_cmd(received_cmd, data_dict)
+            except Exception as e:
+                logging.exception(f"Exception during cmd handling {received_cmd}")
 
     async def on_cmd(self, cmd, message):
         cmd_handler = self.cmd_handlers.get(cmd, None)

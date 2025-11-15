@@ -7,6 +7,9 @@ import asyncio
 from websockets import serve
 from websockets.legacy.server import WebSocketServerProtocol
 
+from managed_task_registry import ManagedTaskRegistry
+
+
 class TunnelServer:
     def __init__(self):
         self.active_tunnel_client = None
@@ -41,7 +44,7 @@ class TunnelServer:
         await self.handle_message(ws, message_json)
 
     async def send_message(self, ws: WebSocketServerProtocol, msg_data: dict):
-        data_to_send = gzip.compress(ujson.dumps(msg_data).encode("utf-8"))
+        data_to_send = gzip.compress(ujson.dumps(msg_data).encode("latin-1"))
         await ws.send(data_to_send)
 
     async def handle_message(self, ws: WebSocketServerProtocol, message_json):
@@ -57,18 +60,55 @@ class TunnelServer:
 
         if cmd == "forward_request" and self.active_tunnel_client is not None:
             self.forwarded_client = ws
-            await self.send_message(self.active_tunnel_client, {
-                "cmd": "incoming_request",
-                "data": {
-                    "request_data": message_json["data"]["request_data"]
+            ManagedTaskRegistry.create_managed_task(
+                self.send_message, self.active_tunnel_client,
+                {
+                    "cmd": "incoming_request",
+                    "request_id": message_json["request_id"],
+                    "data": {
+                        "request_data": message_json["data"]["request_data"]
+                    }
                 }
-            })
+            )
+            # await self.send_message(self.active_tunnel_client, {
+            #     "cmd": "incoming_request",
+            #     "request_id": message_json["request_id"],
+            #     "data": {
+            #         "request_data": message_json["data"]["request_data"]
+            #     }
+            # })
 
         if cmd == "forward_response":
-            await self.send_message(self.forwarded_client, {
-                "cmd": "incoming_response",
-                "data": {
-                    "request_data": message_json["data"]["request_data"]
+            ManagedTaskRegistry.create_managed_task(
+                self.send_message, self.forwarded_client,
+                {
+                    "cmd": "incoming_response",
+                    "request_id": message_json["request_id"],
+                    "response_id": message_json["response_id"],
+                    "data": {
+                        "request_data": message_json["data"]["request_data"]
+                    }
                 }
-            })
+            )
+            # await self.send_message(self.forwarded_client, {
+            #     "cmd": "incoming_response",
+            #     "request_id": message_json["request_id"],
+            #     "response_id": message_json["response_id"],
+            #     "data": {
+            #         "request_data": message_json["data"]["request_data"]
+            #     }
+            # })
+
+        if cmd == "end_stream":
+            ManagedTaskRegistry.create_managed_task(
+                self.send_message, self.forwarded_client,
+                {
+                    "cmd": "end_stream",
+                    "request_id": message_json["request_id"],
+                }
+            )
+            # await self.send_message(self.forwarded_client, {
+            #     "cmd": "end_stream",
+            #     "request_id": message_json["request_id"],
+            # })
 

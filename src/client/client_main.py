@@ -2,6 +2,8 @@ import asyncio
 import base64
 import gzip
 import logging
+import uuid
+
 import aiohttp_raw
 
 from client.async_ws_client import AsyncWebsocketClient
@@ -13,43 +15,57 @@ async def handle_hi(client: AsyncWebsocketClient, message):
 async def handle_incoming_request(client: AsyncWebsocketClient, message):
     logging.error(f"Received message handle_incoming_request(): {message}")
     compressed_request_data = message['data']['request_data']
+    request_id = message['request_id']
     request_data = gzip.decompress(base64.b64decode(compressed_request_data))
     logging.error(f"http data {request_data}")
 
-    req = b"GET /get HTTP/1.1\r\nHost: httpbin.org\r\n\r\n"
-    async with aiohttp_raw.ClientSession() as session:
-        async with session.raw("http://mcpme_test:3000", data=request_data) as response:
-            body = await response.read()
+    # ssl_ctx = ssl.create_default_context()
+    reader, writer = await asyncio.open_connection("mcpme_test2", 8080)
 
-            # Build status line
-            version = f"{response.version.major}.{response.version.minor}"
-            status_line = f"HTTP/{version} {response.status} {response.reason}\r\n"
+    writer.write(request_data)
+    await writer.drain()
 
-            # Use raw_headers to avoid header casing/format changes
-            headers_bytes = b"".join(
-                name + b": " + value + b"\r\n"
-                for name, value in response.raw_headers
-            )
+    logging.error("iterating")
+    # Iterate over the *raw* stream line-by-line or chunk-by-chunk
+    while True:
+        logging.error("awaiting read")
+        chunk = await reader.read(1024)
+        logging.error("after read")
+        if not chunk or chunk == b"":
+            logging.error("DONE iterating")
+            break
 
-            raw_http_response = (
-                    status_line.encode("utf-8") +
-                    headers_bytes +
-                    b"\r\n" +
-                    body
-            )
+        logging.error("ON chunk data")
+        # logging.error("chunk data %s", chunk)
+
+        response_id = uuid.uuid4()
+        logging.error(f"Sending chunk(): {chunk}, id: {response_id}")
+        await client.send_message(
+            {
+                "cmd": "forward_response",
+                "response_id": str(response_id),
+                "request_id": request_id,
+                "data": {
+                    "request_data": base64.b64encode(gzip.compress(chunk)).decode()
+                }
+            }
+        )
 
     await client.send_message(
         {
-            "cmd": "forward_response",
-            "data": {
-                "request_data": base64.b64encode(gzip.compress(raw_http_response)).decode()
-            }
+            "cmd": "end_stream",
+            "request_id": request_id,
         }
     )
 
+    writer.close()
+    await writer.wait_closed()
+
+
 async def main():
 
-    shutdown = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    got_end_fut = loop.create_future()
 
     async with AsyncWebsocketClient(address="ws://tunnel_server:3000") as client:
         client.add_cmd_handler("hi", handle_hi)
@@ -57,7 +73,7 @@ async def main():
 
         await client.send_message({"cmd": "open_tunnel"})
 
-        await shutdown.wait()
+        await got_end_fut
 
 if __name__ == "__main__":
     logging.error("STARTING CLIENT")

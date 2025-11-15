@@ -81,6 +81,24 @@ services:
     cap_add:
       - SYS_PTRACE
 
+  mcpme_test2:
+    image: mcpme_test
+    command: "python3 /app/src/mcp_bridge.py /tmp/MCP-connect/mcp-servers.json"
+    working_dir: "/data"
+    volumes:
+      - "./:/app"
+      - mcpme_test_data:/app_data
+    ports:
+      - "3001:8080"
+    environment:
+      - "PYTHONUNBUFFERED=TRUE"
+      - "PYTHONPATH=/app/src"
+      - "PYTHONASYNCIODEBUG=1"
+      - "ENV=${ENV:-LOCAL}"
+      - "LOGGING_LEVEL=${LOGGING_LEVEL}"
+    cap_add:
+      - SYS_PTRACE
+
   mcpme_test:
     image: mcpme_test
     command: "npm start"

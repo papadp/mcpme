@@ -1,6 +1,7 @@
 import logging
 import tornado
 
+from http_server.api.forward_direct import ForwardDirect
 from http_server.api.tunnel_gateway import TunnelGateway
 
 logging.basicConfig(
@@ -33,5 +34,6 @@ def make_app():
     application = tornado.web.Application([
         (r'^(?!/api|/external/api|/\.well-known)/(.*)', MyFileHandler, {'path': "/var/www/html", "default_filename": "index.html"}),
         (r"/api/v1/tunnel_gateway/(.*)", TunnelGateway),
+        (r"/api/v1/forward_direct/(.*)", ForwardDirect),
     ])
     return application
