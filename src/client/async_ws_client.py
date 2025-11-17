@@ -36,7 +36,7 @@ class AsyncWebsocketClient(object):
         self.connected_event: Event = Event()
         self.exception_on_connection: Event = Event()
         self.stop_handling_messages: Event = Event()
-        self.cmd_handlers: dict = dict()
+        self.msg_handlers: dict = dict()
         self.recv_list = []
 
         if address is None:
@@ -69,6 +69,8 @@ class AsyncWebsocketClient(object):
                     try:
                         data = await ws.recv()
 
+                        logging.error(f"RECEIVED DATA {data}")
+
                         await self.process_message(data)
 
                     except ConnectionClosedOK:
@@ -82,36 +84,37 @@ class AsyncWebsocketClient(object):
         except Exception as e:
             if not self.silent_fail:
                 logging.exception("Exception on connect")
+
             self.exception_on_connection.set()
 
     async def process_message(self, data):
         data_dict = ujson.loads(gzip.decompress(data).decode("utf-8"))
 
-        received_cmd = data_dict["cmd"]
-        logging.debug(f"RECEIVED CMD {received_cmd}")
+        received_msg = data_dict["msg"]
+        logging.debug(f"RECEIVED msg {received_msg}")
 
-        if received_cmd == "cmd_batch":
-            logging.error(f"RECEIVED CMD {received_cmd}, data: {data_dict}")
-            for cmd_in_list in data_dict["command_list"]:
-                cmd_in_list_command = cmd_in_list["cmd"]
-                self.recv_list.append(cmd_in_list)
+        if received_msg == "msg_batch":
+            logging.error(f"RECEIVED msg {received_msg}, data: {data_dict}")
+            for msg_in_list in data_dict["msg_list"]:
+                cmd_in_list_command = msg_in_list["msg"]
+                self.recv_list.append(msg_in_list)
                 # await self.on_cmd(received_cmd, data_dict)
 
 
         else:
             self.recv_list.append(data_dict)
             try:
-                await self.on_cmd(received_cmd, data_dict)
+                await self.on_msg(received_msg, data_dict)
             except Exception as e:
-                logging.exception(f"Exception during cmd handling {received_cmd}")
+                logging.exception(f"Exception during cmd handling {received_msg}")
 
-    async def on_cmd(self, cmd, message):
-        cmd_handler = self.cmd_handlers.get(cmd, None)
-        if cmd_handler is not None:
-            await cmd_handler(self, message)
+    async def on_msg(self, msg_type, data):
+        msg_handler = self.msg_handlers.get(msg_type, None)
+        if msg_handler is not None:
+            await msg_handler(self, data)
 
-    def add_cmd_handler(self, cmd: str, handler):
-        self.cmd_handlers[cmd] = handler
+    def add_msg_handler(self, msg_type: str, handler):
+        self.msg_handlers[msg_type] = handler
 
     async def send_message(self, message_json):
         message = ujson.dumps(

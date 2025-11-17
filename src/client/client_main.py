@@ -2,15 +2,15 @@ import asyncio
 import base64
 import gzip
 import logging
+import sys
 import uuid
 
 import aiohttp_raw
 
 from client.async_ws_client import AsyncWebsocketClient
+from client.mcp_bridge import run_mcp_bridge
+from managed_task_registry import ManagedTaskRegistry
 
-
-async def handle_hi(client: AsyncWebsocketClient, message):
-    logging.error(f"Received message: {message}")
 
 async def handle_incoming_request(client: AsyncWebsocketClient, message):
     logging.error(f"Received message handle_incoming_request(): {message}")
@@ -19,30 +19,22 @@ async def handle_incoming_request(client: AsyncWebsocketClient, message):
     request_data = gzip.decompress(base64.b64decode(compressed_request_data))
     logging.error(f"http data {request_data}")
 
-    # ssl_ctx = ssl.create_default_context()
-    reader, writer = await asyncio.open_connection("mcpme_test2", 8080)
+    reader, writer = await asyncio.open_connection("127.0.0.1", 8080)
 
     writer.write(request_data)
     await writer.drain()
 
-    logging.error("iterating")
     # Iterate over the *raw* stream line-by-line or chunk-by-chunk
     while True:
-        logging.error("awaiting read")
         chunk = await reader.read(1024)
-        logging.error("after read")
         if not chunk or chunk == b"":
-            logging.error("DONE iterating")
             break
-
-        logging.error("ON chunk data")
-        # logging.error("chunk data %s", chunk)
 
         response_id = uuid.uuid4()
         logging.error(f"Sending chunk(): {chunk}, id: {response_id}")
         await client.send_message(
             {
-                "cmd": "forward_response",
+                "msg": "forward_response",
                 "response_id": str(response_id),
                 "request_id": request_id,
                 "data": {
@@ -53,7 +45,7 @@ async def handle_incoming_request(client: AsyncWebsocketClient, message):
 
     await client.send_message(
         {
-            "cmd": "end_stream",
+            "msg": "end_stream",
             "request_id": request_id,
         }
     )
@@ -62,16 +54,38 @@ async def handle_incoming_request(client: AsyncWebsocketClient, message):
     await writer.wait_closed()
 
 
+async def handle_open_tunnel_response(client: AsyncWebsocketClient, message):
+    logging.info(f"Received message handle_open_tunnel_response(): {message}")
+
+    if not message["data"]["success"]:
+        logging.error(f"Failed to open tunnel, reason: {message['data']['message']}, shutting down.")
+        sys.exit(1)
+
+    print(f"Tunnel opened successfully, url: {message['data']['url']}")
+
 async def main():
+
+    try:
+        api_key = sys.argv[2]
+    except:
+        logging.error("Missing API key")
+        sys.exit(1)
 
     loop = asyncio.get_running_loop()
     got_end_fut = loop.create_future()
 
-    async with AsyncWebsocketClient(address="ws://tunnel_server:3000") as client:
-        client.add_cmd_handler("hi", handle_hi)
-        client.add_cmd_handler("incoming_request", handle_incoming_request)
+    mcp_bridge_task = ManagedTaskRegistry.create_managed_task(run_mcp_bridge)
 
-        await client.send_message({"cmd": "open_tunnel"})
+    async with AsyncWebsocketClient(address="ws://tunnel_server:3000", headers={
+        'Mcplink-Tunnel-Client-Apikey': api_key
+    }) as client:
+        client.add_msg_handler("incoming_request", handle_incoming_request)
+        client.add_msg_handler("open_tunnel_response", handle_open_tunnel_response)
+
+        await client.send_message(
+            {
+                "msg": "open_tunnel"
+            })
 
         await got_end_fut
 

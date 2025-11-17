@@ -5,3 +5,4 @@ ujson
 websockets
 aiohttp
 aiohttp_raw
+asyncpg

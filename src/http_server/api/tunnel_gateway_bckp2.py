@@ -54,12 +54,12 @@ class TunnelGateway(JsonRequestHandler):
                 if not got_end_fut.done():
                     got_end_fut.set_result(True)  # signal that we're done
 
-            client.add_cmd_handler("incoming_response", handle_incoming_response)
-            client.add_cmd_handler("end_stream", handle_end_stream)
+            client.add_msg_handler("incoming_response", handle_incoming_response)
+            client.add_msg_handler("end_stream", handle_end_stream)
 
             await client.send_message(
                 {
-                    "cmd": "forward_request",
+                    "msg": "forward_request",
                     "data": {
                         "request_data": encoded,
                     },

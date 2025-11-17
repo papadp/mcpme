@@ -1,9 +1,7 @@
-import asyncio
-import base64
-import gzip
-import logging
-
 from client.async_ws_client import AsyncWebsocketClient
+from client_test_config import TestConfig
+from db_data_providers.clients.client_object import Client
+from db_data_providers.clients.clients_data_provider import ClientsDataProvider
 from http_server.json_request_handler import JsonRequestHandler
 
 import asyncio
@@ -99,6 +97,7 @@ class TunnelGateway(JsonRequestHandler):
         await self.passthrough(path)
 
     async def _post(self, path):
+
         await self.passthrough(path)
 
     def _apply_upstream_headers_once(self, parser, sent_flag_name="__headers_sent"):
@@ -135,10 +134,49 @@ class TunnelGateway(JsonRequestHandler):
         UPSTREAM_PORT = 3000
         request_id = str(uuid.uuid4())
 
-        rel_path = path.lstrip("/")
+        # Authorization check (expects: Authorization: Bearer papad_test_mcp_temp)
+        auth_header = self.request.headers.get("Authorization", "")
+        expected = "Bearer papad_test_mcp_temp"
+        if auth_header != expected:
+            logging.warning("Unauthorized request: invalid Authorization header: %s", auth_header)
+            self.set_status(401)
+            self.write("Unauthorized")
+            return
+
+        # Path format: /client_id/key_id/server
+        # Example: /papad/af689239-33d8-4c39-9074-291c0b7737aa/fetch
+        segments = [seg for seg in path.split("/") if seg]
+        if len(segments) < 3:
+            logging.warning("Invalid path format: %s", path)
+            self.set_status(400)
+            self.write("Invalid url")
+            return
+
+        client_id = segments[0]
+        key_id = segments[1]
+        # Support optional extra segments after "server"
+        server_path = "/".join(segments[2:])
+
+        client: Client = await ClientsDataProvider.get_client_by_id(client_id)
+
+        if client is None:
+            logging.warning("Invalid client_id: %s", client_id)
+            self.set_status(400)
+            self.write("Invalid url")
+            return
+
+        if key_id not in TestConfig.TEST_KEYS:
+            logging.warning("Invalid key_id: %s", key_id)
+            self.set_status(400)
+            self.write("Invalid url")
+            return
+
+        logging.error("client_id %s key_id %s server_path %s", client_id, key_id, server_path)
+
+        rel_path = server_path.lstrip("/")
         if self.request.query:
             rel_path = f"{rel_path}?{self.request.query}"
-        request_line = f"{self.request.method} /{rel_path} HTTP/1.1"
+        request_line = f"{self.request.method} /mcp/{rel_path} HTTP/1.1"
 
         out_hdrs = []
         for name, value in self.request.headers.get_all():
@@ -161,7 +199,10 @@ class TunnelGateway(JsonRequestHandler):
         parser = IncrementalHTTPResponseParser()
         saw_any_bytes = False
 
-        async with AsyncWebsocketClient(address="ws://tunnel_server:3000") as client:
+        async with AsyncWebsocketClient(address="ws://tunnel_server:3000", headers={
+            "X-Mcplink-Gateway-Client-Id": client_id,
+            "X-Mcplink-Gateway-Key-Id": key_id
+        }) as client:
             loop = asyncio.get_running_loop()
             done_fut = loop.create_future()
 
@@ -219,12 +260,12 @@ class TunnelGateway(JsonRequestHandler):
                 if not done_fut.done():
                     done_fut.set_result(True)
 
-            client.add_cmd_handler("incoming_response", handle_incoming_response)
-            client.add_cmd_handler("end_stream", handle_end_stream)
+            client.add_msg_handler("incoming_response", handle_incoming_response)
+            client.add_msg_handler("end_stream", handle_end_stream)
 
             # Send the request through the tunnel
             await client.send_message({
-                "cmd": "forward_request",
+                "msg": "forward_request",
                 "request_id": request_id,
                 "data": {
                     "request_data": encoded

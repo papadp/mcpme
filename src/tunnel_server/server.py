@@ -5,9 +5,10 @@ import ujson
 import asyncio
 
 from websockets import serve
-from websockets.legacy.server import WebSocketServerProtocol
+from websockets.server import ServerConnection
 
-from managed_task_registry import ManagedTaskRegistry
+from db_data_providers.api_keys.api_key_object import ApiKey
+from tunnel_server.tunnel_client import TunnelClient
 
 
 class TunnelServer:
@@ -29,86 +30,98 @@ class TunnelServer:
             await server_shutdown_future
             logging.error("SHUTDOWN RECEIVED!")
 
-    async def handle_client(self, websocket: WebSocketServerProtocol):
+    async def handle_client(self, websocket: ServerConnection):
         try:
-            async for message in websocket:
-                await self.prepare_message_data_and_handle(websocket, message)
+            headers = websocket.request.headers
+
+            if 'X-Mcplink-Gateway-Client-Id' in headers and \
+                'X-Mcplink-Gateway-Key-Id' in headers:
+                client = TunnelClient(websocket)
+                client.set_client_id_and_api_key(headers['X-Mcplink-Gateway-Client-Id'], headers['X-Mcplink-Gateway-Key-Id'])
+
+            elif 'Mcplink-Tunnel-Client-Apikey' in headers:
+                client = TunnelClient(websocket)
+
+            else:
+                logging.error("INVALID HEADERS %s", headers)
+                await websocket.close()
+                return
+
+            async for message in client.websocket:
+                await self.prepare_message_data_and_handle(client, message)
 
         finally:
             if websocket.id == self.active_tunnel_client:
                 self.active_tunnel_client = None
                 self.active_tunnel_client_id = None
 
-    async def prepare_message_data_and_handle(self, ws: WebSocketServerProtocol, message_data: bytes):
+    async def prepare_message_data_and_handle(self, client: TunnelClient, message_data: bytes):
         message_json = ujson.loads(gzip.decompress(message_data))
-        await self.handle_message(ws, message_json)
+        await self.handle_message(client, message_json)
 
-    async def send_message(self, ws: WebSocketServerProtocol, msg_data: dict):
-        data_to_send = gzip.compress(ujson.dumps(msg_data).encode("latin-1"))
-        await ws.send(data_to_send)
+    async def handle_message(self, client: TunnelClient, message_json):
 
-    async def handle_message(self, ws: WebSocketServerProtocol, message_json):
-
-        cmd = message_json["cmd"].strip()
+        msg = message_json["msg"].strip()
 
         logging.error("MESSAGE %s", message_json)
 
-        if cmd == "open_tunnel":
-            self.active_tunnel_client = ws
-            self.active_tunnel_client_id = ws.id
-            logging.error("OPEN TUNNEL %s", ws.id)
+        if msg == "open_tunnel":
+            try:
+                key: ApiKey = await client.auth_with_api_key(client.websocket.request.headers['Mcplink-Tunnel-Client-Apikey'])
 
-        if cmd == "forward_request" and self.active_tunnel_client is not None:
-            self.forwarded_client = ws
-            ManagedTaskRegistry.create_managed_task(
-                self.send_message, self.active_tunnel_client,
+            except Exception as e:
+                logging.exception("Error during auth with api key")
+                client.put_message(
+                                  {
+                                      "msg": "open_tunnel_response",
+                                      "data": {
+                                          "success": False,
+                                          "message": "Invalid API key"
+                                      }
+                                  }
+                              )
+                return
+
+            self.active_tunnel_client = client
+            self.active_tunnel_client_id = client.websocket.id
+            self.active_tunnel_client.put_message({
+                "msg": "open_tunnel_response",
+                "data": {
+                    "success": True,
+                    "url": f"https://mcplink.io/api/v1/tunnel_gateway/{key.client_id}/{key.key}"
+                }
+            })
+            logging.error("OPEN TUNNEL %s", client.websocket.id)
+
+        if msg == "forward_request" and self.active_tunnel_client is not None:
+            self.forwarded_client = client
+            self.active_tunnel_client.put_message(
                 {
-                    "cmd": "incoming_request",
+                    "msg": "incoming_request",
                     "request_id": message_json["request_id"],
                     "data": {
                         "request_data": message_json["data"]["request_data"]
                     }
                 }
             )
-            # await self.send_message(self.active_tunnel_client, {
-            #     "cmd": "incoming_request",
-            #     "request_id": message_json["request_id"],
-            #     "data": {
-            #         "request_data": message_json["data"]["request_data"]
-            #     }
-            # })
 
-        if cmd == "forward_response":
-            ManagedTaskRegistry.create_managed_task(
-                self.send_message, self.forwarded_client,
-                {
-                    "cmd": "incoming_response",
-                    "request_id": message_json["request_id"],
-                    "response_id": message_json["response_id"],
-                    "data": {
-                        "request_data": message_json["data"]["request_data"]
-                    }
+        if msg == "forward_response":
+            self.forwarded_client.put_message(
+            {
+                "msg": "incoming_response",
+                "request_id": message_json["request_id"],
+                "response_id": message_json["response_id"],
+                "data": {
+                    "request_data": message_json["data"]["request_data"]
                 }
-            )
-            # await self.send_message(self.forwarded_client, {
-            #     "cmd": "incoming_response",
-            #     "request_id": message_json["request_id"],
-            #     "response_id": message_json["response_id"],
-            #     "data": {
-            #         "request_data": message_json["data"]["request_data"]
-            #     }
-            # })
+            }
+        )
 
-        if cmd == "end_stream":
-            ManagedTaskRegistry.create_managed_task(
-                self.send_message, self.forwarded_client,
-                {
-                    "cmd": "end_stream",
-                    "request_id": message_json["request_id"],
-                }
-            )
-            # await self.send_message(self.forwarded_client, {
-            #     "cmd": "end_stream",
-            #     "request_id": message_json["request_id"],
-            # })
+        if msg == "end_stream":
+            self.forwarded_client.put_message(
+            {
+                "msg": "end_stream",
+                "request_id": message_json["request_id"],
+            }
+        )
 

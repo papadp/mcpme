@@ -1,19 +1,3 @@
 
-# Tunnel cmd
-ssh -f -N -T -R 0.0.0.0:5000:127.0.0.1:3000 ubuntu@vps-e54496f4.vps.ovh.net
-
-
-# Server config
-Server requirements (on the remote host’s sshd)
-
-In /etc/ssh/sshd_config:
-
-AllowTcpForwarding yes
-GatewayPorts clientspecified   # or: GatewayPorts yes
-
-
-Then reload:
-
-sudo systemctl reload sshd
-
-# Deploy
+# Endpoint
+http://127.0.0.1:5000/api/v1/tunnel_gateway/409d1ee9-e5b1-4228-bc1b-244014852f6b/af689239-33d8-4c39-9074-291c0b7737aa/fetch

@@ -1,6 +1,6 @@
 FROM python:3.13-alpine
 
-RUN pip install uv
+RUN pip install uv aiohttp
 
 RUN mkdir /app
 WORKDIR /app
@@ -8,7 +8,7 @@ WORKDIR /app
 RUN apk add --no-cache nodejs npm git openssh-client curl
 
 RUN uv venv
-RUN uv pip install fastmcp
+RUN uv pip install fastmcp aiohttp
 
 COPY test /app
 COPY mcp_me_test /root/.ssh/id_rsa

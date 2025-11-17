@@ -65,9 +65,20 @@ services:
       - "traefik.http.routers.dnd.tls.certresolver=myresolver"
       - "traefik.http.services.dnd.loadbalancer.server.port=3000" # or whatever your app uses
 
+  db:
+    image: postgres:18-alpine3.22
+    restart: always
+    user: postgres
+    environment:
+      POSTGRES_PASSWORD: mcpme_db_P@SSW0RDYO--
+      POSTGRES_USER: root
+      ENV: ${ENV:-LOCAL}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
   mcpme_client_test:
     image: mcpme_server
-    command: "python3 /app/src/client/client_main.py"
+    command: "python3 /app/src/client/client_main.py /app/test/config.json test_api_key_1"
     working_dir: "/app"
     volumes:
       - "./:/app"
@@ -118,6 +129,7 @@ services:
       - SYS_PTRACE
 
 volumes:
+  postgres_data:
   mcpme_test_data:
   mcpme_server_data:
   letsencrypt_data:
